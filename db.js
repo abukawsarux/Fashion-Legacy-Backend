@@ -138,7 +138,7 @@ const cache = {
   adminUsers: { data: null, timestamp: 0 },
   meta: { data: null, timestamp: 0 }
 };
-const CACHE_TTL_MS = 60000; // Fast in-memory cache TTL for instant 0ms responses
+const CACHE_TTL_MS = 5000; // Short TTL so deletes/edits are visible across serverless instances quickly
 let lastKnownDb = null;
 
 // ─── getDb — assembles a plain object from live MongoDB collections ──────────
@@ -322,6 +322,24 @@ async function replaceCollectionSafe(name, items, keyField = "id") {
   await col.deleteMany({ [keyField]: { $nin: activeKeys } });
 }
 
+// ─── Direct document deletion (bypasses snapshot diffing) ────────────────────
+// Deletes straight from MongoDB instead of relying on saveDb's replace-from-snapshot,
+// which could resurrect a deleted item when another serverless instance held a stale
+// cached copy. For the local JSON fallback it is a no-op — the caller's saveDb call
+// persists the already-filtered snapshot to disk.
+
+async function deleteDocumentFromCollection(name, keyField, value) {
+  if (!useMongo || !mongoDb) return true;
+  try {
+    await mongoDb.collection(name).deleteMany({ [keyField]: value });
+    cache[name] = { data: null, timestamp: 0 };
+    return true;
+  } catch (err) {
+    console.error(`deleteDocumentFromCollection error (${name}):`, err);
+    return false;
+  }
+}
+
 // ─── Local JSON fallback (development only) ───────────────────────────────────
 
 function initDb() {
@@ -362,4 +380,4 @@ function saveDbLocal(data) {
   }
 }
 
-module.exports = { connectMongo, getDb, saveDb };
+module.exports = { connectMongo, getDb, saveDb, deleteDocumentFromCollection };

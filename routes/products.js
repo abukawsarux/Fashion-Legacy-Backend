@@ -1,7 +1,7 @@
 // routes/products.js
 const express = require("express");
 const router = express.Router();
-const { getDb, saveDb } = require("../db");
+const { getDb, saveDb, deleteDocumentFromCollection } = require("../db");
 
 // Get all products
 router.get("/", async (req, res) => {
@@ -102,6 +102,11 @@ router.delete("/:id", async (req, res) => {
   const deletedProduct = db.products[productIndex];
   db.products.splice(productIndex, 1);
   db.logs.push({ timestamp: new Date().toISOString(), action: "Product Deleted", details: `Admin deleted product "${deletedProduct.nameEn}" (ID: ${deletedProduct.id}).` });
+
+  // Delete directly from MongoDB first so the removal cannot be undone by a
+  // stale snapshot being diffed back in by saveDb on another serverless instance.
+  const deleted = await deleteDocumentFromCollection("products", "id", req.params.id);
+  if (!deleted) return res.status(500).json({ error: "Failed to save changes to database." });
 
   const saved = await saveDb(db);
   if (!saved) return res.status(500).json({ error: "Failed to save changes to database." });
